@@ -11,6 +11,26 @@ services:
     volumes:
       - ./backend/migrations/init.sql:/docker-entrypoint-initdb.d/init.sql
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sparkgo -d sparkgo_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sparkgo-backend
+    ports:
+      - "8081:8081"
+    environment:
+      DATABASE_URL: postgres://sparkgo:sparkgopassword@postgres:5432/sparkgo_db?sslmode=disable
+    volumes:
+      - ./backend/uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
