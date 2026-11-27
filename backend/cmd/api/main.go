@@ -40,12 +40,18 @@ func main() {
 	mux.HandleFunc("POST /api/login", userHandler.Login)
 
 	// Rute Terproteksi (Wajib JWT Bearer Token)
+	// Rute Terproteksi (Wajib JWT Bearer Token)
 	mux.HandleFunc("GET /api/profiles", middleware.RequireAuth(userHandler.GetProfiles))
 	mux.HandleFunc("GET /api/matches", middleware.RequireAuth(userHandler.GetMatches))
 	mux.HandleFunc("GET /api/messages", middleware.RequireAuth(userHandler.GetMessages))
 	mux.HandleFunc("POST /api/swipe", middleware.RequireAuth(userHandler.HandleSwipe))
+	mux.HandleFunc("POST /api/profile/photo", middleware.RequireAuth(userHandler.UploadPhoto))
+	mux.HandleFunc("PUT /api/profile", middleware.RequireAuth(userHandler.UpdateProfile))
 
-	// Rute WebSocket (Token via query parameter)
+	// Sajikan file gambar yang diunggah secara statis
+	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads"))))
+
+	// Rute WebSocket
 	mux.HandleFunc("/ws", hub.ServeWS)
 
 	fmt.Println("Server Go berjalan di http://localhost:8081")

@@ -8,17 +8,26 @@ import {
   Flame,
   LogOut,
   Compass,
+  Camera,
+  UserPen,
+  Loader2,
 } from "lucide-react";
 
 const API_BASE = "http://localhost:8081/api";
+const WS_BASE = "ws://localhost:8081/ws";
 const FALLBACK_AVATAR =
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop";
+  "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=600";
 
 export default function App() {
-  // State Autentikasi
-  const [token, setToken] = useState(
-    () => localStorage.getItem("sparkgo_token") || ""
-  );
+  // State Autentikasi dengan proteksi try/catch localStorage
+  const [token, setToken] = useState(() => {
+    try {
+      return localStorage.getItem("sparkgo_token") || "";
+    } catch {
+      return "";
+    }
+  });
+
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const saved = localStorage.getItem("sparkgo_user");
@@ -45,7 +54,18 @@ export default function App() {
   const [matches, setMatches] = useState([]);
   const [matchedUser, setMatchedUser] = useState(null);
 
-  // State Chat & WebSocket (null = tampilkan Discover di panel kanan)
+  // State Modal Edit Profil & Upload Foto
+  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editAge, setEditAge] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editBio, setEditBio] = useState("");
+  const [editPhotoPreview, setEditPhotoPreview] = useState("");
+  const [selectedPhotoFile, setSelectedPhotoFile] = useState(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState("");
+
+  // State Chat & WebSocket
   const [selectedChatUser, setSelectedChatUser] = useState(null);
   const [messagesByUser, setMessagesByUser] = useState({});
   const [messageInput, setMessageInput] = useState("");
@@ -58,8 +78,12 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("sparkgo_token");
-    localStorage.removeItem("sparkgo_user");
+    try {
+      localStorage.removeItem("sparkgo_token");
+      localStorage.removeItem("sparkgo_user");
+    } catch {
+      // Abaikan error storage
+    }
     setToken("");
     setCurrentUser(null);
     setProfiles([]);
@@ -99,30 +123,42 @@ export default function App() {
       }
 
       const data = await res.json();
-      localStorage.setItem("sparkgo_token", data.token);
-      localStorage.setItem("sparkgo_user", JSON.stringify(data.user));
+      try {
+        localStorage.setItem("sparkgo_token", data.token);
+        localStorage.setItem("sparkgo_user", JSON.stringify(data.user));
+      } catch {
+        // Abaikan error storage
+      }
       setToken(data.token);
       setCurrentUser(data.user);
       setCurrentIndex(0);
     } catch {
-      setAuthError("Tidak dapat terhubung ke server backend");
+      setAuthError("Tidak dapat terhubung ke server backend (port 8081)");
     }
   };
 
   const fetchProfiles = async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/profiles`, { headers: authHeaders });
-    if (res.status === 401) return handleLogout();
-    const data = await res.json();
-    setProfiles(data || []);
+    try {
+      const res = await fetch(`${API_BASE}/profiles`, { headers: authHeaders });
+      if (res.status === 401) return handleLogout();
+      const data = await res.json();
+      setProfiles(data || []);
+    } catch (err) {
+      console.error("Gagal mengambil profil:", err);
+    }
   };
 
   const fetchMatches = async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/matches`, { headers: authHeaders });
-    if (res.status === 401) return handleLogout();
-    const data = await res.json();
-    setMatches(data || []);
+    try {
+      const res = await fetch(`${API_BASE}/matches`, { headers: authHeaders });
+      if (res.status === 401) return handleLogout();
+      const data = await res.json();
+      setMatches(data || []);
+    } catch (err) {
+      console.error("Gagal mengambil matches:", err);
+    }
   };
 
   useEffect(() => {
@@ -131,7 +167,7 @@ export default function App() {
     fetchProfiles();
     fetchMatches();
 
-    const ws = new WebSocket(`ws://localhost:8081/ws?token=${token}`);
+    const ws = new WebSocket(`${WS_BASE}?token=${token}`);
     wsRef.current = ws;
 
     ws.onopen = () => setWsConnected(true);
@@ -184,12 +220,95 @@ export default function App() {
       .catch((err) => console.error("Gagal memuat riwayat chat:", err));
   }, [selectedChatUser]);
 
+  // Buka modal edit profil dengan nilai awal user saat ini
+  const openEditProfileModal = () => {
+    if (!currentUser) return;
+    setEditName(currentUser.name || "");
+    setEditAge(String(currentUser.age || 22));
+    setEditLocation(currentUser.location || "");
+    setEditBio(currentUser.bio || "");
+    setEditPhotoPreview(currentUser.photos?.[0] || FALLBACK_AVATAR);
+    setSelectedPhotoFile(null);
+    setProfileError("");
+    setIsEditProfileOpen(true);
+  };
+
+  const handlePhotoFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSelectedPhotoFile(file);
+    setEditPhotoPreview(URL.createObjectURL(file));
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setProfileError("");
+    setIsSavingProfile(true);
+
+    try {
+      let uploadedPhotoUrl = "";
+
+      // 1. Jika user memilih file baru, unggah dulu ke POST /api/profile/photo
+      if (selectedPhotoFile) {
+        const formData = new FormData();
+        formData.append("photo", selectedPhotoFile);
+
+        const uploadRes = await fetch(`${API_BASE}/profile/photo`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          body: formData,
+        });
+
+        if (!uploadRes.ok) {
+          const errText = await uploadRes.text();
+          throw new Error(errText || "Gagal mengunggah foto");
+        }
+
+        const uploadData = await uploadRes.json();
+        uploadedPhotoUrl = uploadData.photo_url;
+      }
+
+      // 2. Simpan data profil ke PUT /api/profile
+      const updateRes = await fetch(`${API_BASE}/profile`, {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({
+          name: editName.trim(),
+          age: Number(editAge) || 22,
+          location: editLocation.trim(),
+          bio: editBio.trim(),
+          photo_url: uploadedPhotoUrl,
+        }),
+      });
+
+      if (!updateRes.ok) {
+        const errText = await updateRes.text();
+        throw new Error(errText || "Gagal menyimpan profil");
+      }
+
+      const updatedUser = await updateRes.json();
+      setCurrentUser(updatedUser);
+      try {
+        localStorage.setItem("sparkgo_user", JSON.stringify(updatedUser));
+      } catch {
+        // Abaikan error storage
+      }
+      setIsEditProfileOpen(false);
+    } catch (err) {
+      setProfileError(err.message);
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
   // HALAMAN LOGIN / REGISTER
   if (!token || !currentUser) {
     return (
       <div className="min-h-screen w-screen bg-zinc-950 text-white flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl text-white p-6 shadow-2xl flex flex-col gap-5">
-          <div className="flex flex-col items-center text-center pt-1">
+        <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-6 shadow-2xl flex flex-col gap-5">
+          <div className="flex flex-col items-center text-center">
             <div className="flex items-center gap-2 text-2xl font-bold">
               <Flame className="text-pink-500" fill="currentColor" size={28} />
               <span>SparkGo</span>
@@ -199,7 +318,7 @@ export default function App() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 p-1 rounded-xl border border-zinc-800 bg-zinc-950">
+          <div className="grid grid-cols-2 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
             <button
               type="button"
               onClick={() => {
@@ -230,100 +349,108 @@ export default function App() {
             </button>
           </div>
 
-          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3">
+          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3.5">
             {authMode === "register" && (
               <>
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs text-zinc-400">Nama Panggilan *</label>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Nama Panggilan *
+                  </label>
                   <input
                     required
                     type="text"
                     placeholder="Contoh: Rizky"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
                   />
                 </div>
+
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs text-zinc-400">Umur *</label>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1">Umur *</label>
                     <input
                       required
                       type="number"
+                      min="18"
                       value={age}
                       onChange={(e) => setAge(e.target.value)}
-                      className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
                     />
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-xs text-zinc-400">Kota *</label>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1">Kota *</label>
                     <input
                       required
                       type="text"
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
-                      className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
                     />
                   </div>
                 </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs text-zinc-400">Bio Singkat</label>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
+                    Bio Singkat
+                  </label>
                   <input
                     type="text"
                     placeholder="Ceritakan sedikit tentang hobimu..."
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
-                    className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
                   />
                 </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs text-zinc-400">
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">
                     URL Foto Profil (Opsional)
                   </label>
                   <input
-                    type="text"
+                    type="url"
                     placeholder="https://..."
                     value={photoUrl}
                     onChange={(e) => setPhotoUrl(e.target.value)}
-                    className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
                   />
                 </div>
               </>
             )}
 
-            <div className="flex flex-col gap-1">
-              <label className="text-xs text-zinc-400">Email *</label>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Email *</label>
               <input
                 required
                 type="email"
                 placeholder="nama@email.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
               />
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-xs text-zinc-400">Password *</label>
+            <div>
+              <label className="block text-xs text-zinc-400 mb-1">Password *</label>
               <input
                 required
                 type="password"
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl bg-zinc-800 border border-zinc-700 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
               />
             </div>
 
             {authError && (
-              <p className="text-xs text-red-400 bg-red-950/50 border border-red-900 rounded-lg p-2.5">
+              <p className="text-xs text-red-400 bg-red-950/60 border border-red-900 rounded-xl p-3">
                 {authError}
               </p>
             )}
 
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white font-semibold mt-2 transition-colors cursor-pointer"
+              className="w-full py-2.5 mt-1 rounded-xl bg-pink-600 hover:bg-pink-500 font-semibold text-sm transition-colors cursor-pointer"
             >
               {authMode === "login" ? "Masuk Sekarang" : "Buat Akun"}
             </button>
@@ -342,6 +469,7 @@ export default function App() {
 
   // TAMPILAN UTAMA FULL DESKTOP SPLIT-SCREEN
   const currentProfile = profiles[currentIndex];
+  const userAvatar = currentUser.photos?.[0] || FALLBACK_AVATAR;
 
   const handleSwipe = async (action) => {
     if (!currentProfile) return;
@@ -405,21 +533,27 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-zinc-950 text-white flex">
-      {/* SIDEBAR KIRI: PROFIL USER & DAFTAR MATCHES */}
-      <aside className="w-80 lg:w-96 h-full bg-zinc-900/90 border-r border-zinc-800 flex flex-col shrink-0">
-        {/* Header Sidebar */}
-        <div className="p-4 bg-gradient-to-r from-pink-600/20 to-rose-600/10 border-b border-zinc-800 flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* SIDEBAR KIRI */}
+      <aside className="w-80 lg:w-96 h-full bg-zinc-900/95 border-r border-zinc-800 flex flex-col shrink-0">
+        {/* Header Profil User (Klik untuk Edit Profil) */}
+        <div className="p-4 bg-gradient-to-r from-pink-600/20 to-rose-600/10 border-b border-zinc-800 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={openEditProfileModal}
+            title="Edit Profil & Foto"
+            className="flex items-center gap-3 min-w-0 text-left hover:bg-white/5 p-1.5 -ml-1.5 rounded-xl transition-colors cursor-pointer flex-1"
+          >
             <img
-              src={currentUser.photos?.[0] || FALLBACK_AVATAR}
+              src={userAvatar}
               alt={currentUser.name}
-              className="w-10 h-10 rounded-full object-cover ring-2 ring-pink-500 shrink-0"
+              className="w-11 h-11 rounded-full object-cover border-2 border-pink-500 shrink-0"
             />
             <div className="flex flex-col min-w-0">
-              <span className="font-semibold text-sm truncate">
+              <span className="font-semibold text-sm truncate flex items-center gap-1.5">
                 {currentUser.name}
+                <UserPen size={13} className="text-zinc-400 shrink-0" />
               </span>
-              <span className="text-xs text-zinc-400 flex items-center gap-1.5">
+              <span className="text-xs text-zinc-400 flex items-center gap-1.5 mt-0.5">
                 <span
                   className={`w-2 h-2 rounded-full ${
                     wsConnected ? "bg-emerald-500" : "bg-red-500"
@@ -428,24 +562,24 @@ export default function App() {
                 {wsConnected ? "Online" : "Offline"}
               </span>
             </div>
-          </div>
+          </button>
 
           <button
             type="button"
-            title="Keluar (Logout)"
             onClick={handleLogout}
-            className="p-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
+            title="Keluar (Logout)"
+            className="p-2.5 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
           >
             <LogOut size={16} />
           </button>
         </div>
 
         {/* Tombol Navigasi Cepat ke Discover */}
-        <div className="p-3">
+        <div className="p-3 border-b border-zinc-800">
           <button
             type="button"
             onClick={() => setSelectedChatUser(null)}
-            className={`w-full flex items-center gap-2.5 px-4 py-2.5 rounded-xl font-medium text-sm transition-colors cursor-pointer ${
+            className={`w-full flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               selectedChatUser === null
                 ? "bg-pink-600 text-white"
                 : "bg-zinc-800/70 text-zinc-300 hover:bg-zinc-800"
@@ -456,8 +590,6 @@ export default function App() {
           </button>
         </div>
 
-        <hr className="border-zinc-800" />
-
         {/* Daftar Matches & Pesan */}
         <div className="flex-1 flex flex-col overflow-hidden p-3">
           <div className="flex items-center justify-between px-2 mb-3">
@@ -465,7 +597,7 @@ export default function App() {
               Matches &amp; Pesan
             </span>
             {matches.length > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-400 text-xs font-medium">
+              <span className="px-2 py-0.5 rounded-full bg-pink-600/20 text-pink-400 text-xs font-semibold">
                 {matches.length}
               </span>
             )}
@@ -485,6 +617,7 @@ export default function App() {
                 const userMsgs = messagesByUser[user.id] || [];
                 const lastMsg = userMsgs[userMsgs.length - 1];
                 const isSelected = selectedChatUser?.id === user.id;
+                const matchPhoto = user.photos?.[0] || FALLBACK_AVATAR;
 
                 return (
                   <button
@@ -498,9 +631,9 @@ export default function App() {
                     }`}
                   >
                     <img
-                      src={user.photos?.[0] || FALLBACK_AVATAR}
+                      src={matchPhoto}
                       alt={user.name}
-                      className={`w-10 h-10 rounded-full object-cover shrink-0 ${
+                      className={`w-12 h-12 rounded-full object-cover shrink-0 ${
                         isSelected ? "ring-2 ring-pink-500" : ""
                       }`}
                     />
@@ -527,52 +660,57 @@ export default function App() {
         </div>
       </aside>
 
-      {/* PANEL KANAN UTAMA: DISCOVER ATAU RUANG CHAT FULL */}
+      {/* PANEL KANAN UTAMA */}
       <main className="flex-1 h-full flex flex-col bg-zinc-950 relative">
-        {/* Top Bar Panel Kanan */}
         <header className="h-16 border-b border-zinc-900 px-6 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 font-bold text-lg tracking-tight">
             <Flame className="text-pink-500" fill="currentColor" size={22} />
             <span>SparkGo</span>
           </div>
 
-          {selectedChatUser && (
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setSelectedChatUser(null)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-pink-500/15 hover:bg-pink-500/25 text-pink-400 text-xs font-medium transition-colors cursor-pointer"
+              onClick={openEditProfileModal}
+              className="px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-300 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Compass size={16} />
-              <span>Kembali ke Discover</span>
+              <UserPen size={14} />
+              <span>Edit Profil</span>
             </button>
-          )}
+
+            {selectedChatUser && (
+              <button
+                type="button"
+                onClick={() => setSelectedChatUser(null)}
+                className="px-3.5 py-1.5 rounded-xl bg-pink-600/20 hover:bg-pink-600/30 text-pink-400 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Compass size={14} />
+                <span>Kembali ke Discover</span>
+              </button>
+            )}
+          </div>
         </header>
 
-        {/* Konten Panel Kanan */}
         {selectedChatUser ? (
-          /* TAMPILAN CHAT FULL-HEIGHT */
+          /* RUANG CHAT FULL-HEIGHT */
           <div className="flex-1 flex flex-col overflow-hidden">
-            {/* Sub-header Lawan Bicara */}
-            <div className="px-6 py-3.5 border-b border-zinc-800/80 bg-zinc-900/40 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <img
-                  src={selectedChatUser.photos?.[0] || FALLBACK_AVATAR}
-                  alt={selectedChatUser.name}
-                  className="w-10 h-10 rounded-full object-cover ring-2 ring-pink-500"
-                />
-                <div>
-                  <h2 className="font-bold text-base leading-tight">
-                    {selectedChatUser.name}, {selectedChatUser.age}
-                  </h2>
-                  <p className="text-xs text-zinc-400 flex items-center gap-1 mt-0.5">
-                    <MapPin size={12} /> {selectedChatUser.location} •{" "}
-                    <span className="text-zinc-300">{selectedChatUser.bio}</span>
-                  </p>
-                </div>
+            <div className="px-6 py-3.5 border-b border-zinc-800/80 bg-zinc-900/40 flex items-center gap-3">
+              <img
+                src={selectedChatUser.photos?.[0] || FALLBACK_AVATAR}
+                alt={selectedChatUser.name}
+                className="w-11 h-11 rounded-full object-cover ring-2 ring-pink-500"
+              />
+              <div>
+                <h2 className="font-bold text-base leading-tight">
+                  {selectedChatUser.name}, {selectedChatUser.age}
+                </h2>
+                <p className="text-xs text-zinc-400 flex items-center gap-1 mt-0.5">
+                  <MapPin size={12} /> {selectedChatUser.location} •{" "}
+                  <span className="text-zinc-300">{selectedChatUser.bio}</span>
+                </p>
               </div>
             </div>
 
-            {/* Area Gelembung Pesan */}
             <div className="flex-1 p-6 flex flex-col gap-3 overflow-y-auto">
               {currentMessages.length === 0 ? (
                 <div className="m-auto text-center max-w-sm">
@@ -615,7 +753,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Input Pesan Bawah */}
             <form
               onSubmit={handleSendMessage}
               className="p-4 border-t border-zinc-800 bg-zinc-900/60 flex items-center gap-3"
@@ -625,35 +762,35 @@ export default function App() {
                 placeholder={`Tulis pesan untuk ${selectedChatUser.name}...`}
                 value={messageInput}
                 onChange={(e) => setMessageInput(e.target.value)}
-                className="flex-1 rounded-full bg-zinc-800 border border-zinc-700 text-white placeholder-zinc-500 px-4 py-2.5 text-sm focus:outline-none focus:border-pink-500"
+                className="flex-1 px-4 py-3 rounded-full bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
               />
               <button
                 type="submit"
                 disabled={!messageInput.trim()}
-                className="w-11 h-11 rounded-full bg-pink-600 hover:bg-pink-500 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-white transition-colors cursor-pointer shrink-0"
+                className="p-3 rounded-full bg-pink-600 hover:bg-pink-500 disabled:opacity-40 text-white transition-colors cursor-pointer"
               >
                 <Send size={20} />
               </button>
             </form>
           </div>
         ) : (
-          /* TAMPILAN DISCOVER FULL-AREA */
+          /* DISCOVER SWIPE CARD */
           <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-y-auto">
             {currentProfile ? (
               <div className="w-full max-w-md flex flex-col items-center gap-6">
-                <div className="relative w-full h-[520px] rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl bg-zinc-900">
+                <div className="relative w-full h-[520px] rounded-3xl overflow-hidden border border-zinc-800 shadow-2xl bg-zinc-900">
                   <img
                     alt={currentProfile.name}
                     className="w-full h-full object-cover"
                     src={currentProfile.photos?.[0] || FALLBACK_AVATAR}
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex flex-col items-start gap-2 p-6 pt-12">
-                    <div className="flex items-center justify-between w-full gap-2">
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent p-6 pt-16 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
                       <h2 className="text-3xl font-bold text-white">
                         {currentProfile.name}, {currentProfile.age}
                       </h2>
-                      <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium bg-white/20 text-white backdrop-blur-md shrink-0">
-                        <MapPin size={14} />
+                      <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-medium text-white flex items-center gap-1 shrink-0">
+                        <MapPin size={13} />
                         {currentProfile.location}
                       </span>
                     </div>
@@ -667,14 +804,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleSwipe("pass")}
-                    className="w-16 h-16 rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-400 flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-16 h-16 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-500 flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
                   >
                     <X size={32} />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSwipe("like")}
-                    className="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white flex items-center justify-center shadow-lg shadow-emerald-500/20 transition-colors cursor-pointer"
+                    className="w-16 h-16 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-lg shadow-emerald-500/25 flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
                   >
                     <Heart size={32} fill="currentColor" />
                   </button>
@@ -692,7 +829,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setCurrentIndex(0)}
-                  className="px-4 py-2 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 text-pink-400 text-sm font-medium transition-colors cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl bg-pink-600/20 hover:bg-pink-600/30 text-pink-400 text-sm font-medium transition-colors cursor-pointer"
                 >
                   Muat Ulang Profil
                 </button>
@@ -702,11 +839,11 @@ export default function App() {
         )}
       </main>
 
-      {/* MODAL POPUP MATCH */}
+      {/* MODAL POPUP IT'S A MATCH */}
       {matchedUser && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl text-white p-6 shadow-2xl flex flex-col items-center text-center">
-            <span className="text-pink-500 text-sm font-semibold uppercase tracking-widest">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-center shadow-2xl flex flex-col items-center">
+            <span className="text-pink-500 text-xs font-bold uppercase tracking-widest">
               It&apos;s a Match!
             </span>
             <h3 className="text-2xl font-bold mt-1">
@@ -720,7 +857,7 @@ export default function App() {
             <p className="text-zinc-400 text-sm mb-6">
               Mulai percakapan sekarang sebelum dia keburu offline.
             </p>
-            <div className="flex items-center justify-center gap-3 w-full">
+            <div className="flex items-center gap-3 w-full">
               <button
                 type="button"
                 onClick={() => setMatchedUser(null)}
@@ -731,12 +868,126 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openChatWith(matchedUser)}
-                className="flex-1 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-sm font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
-                <MessageCircle size={18} />
+                <MessageCircle size={16} />
                 <span>Kirim Pesan</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDIT PROFIL & UPLOAD FOTO */}
+      {isEditProfileOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-5">
+              <h3 className="text-lg font-bold">Edit Profil</h3>
+              <button
+                type="button"
+                onClick={() => setIsEditProfileOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="flex flex-col gap-4">
+              {/* Pratinjau & Pemilih File Foto */}
+              <div className="flex flex-col items-center gap-2">
+                <label className="relative group cursor-pointer">
+                  <img
+                    src={editPhotoPreview || FALLBACK_AVATAR}
+                    alt="Preview"
+                    className="w-24 h-24 rounded-full object-cover border-2 border-pink-500"
+                  />
+                  <div className="absolute inset-0 rounded-full bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                    <Camera size={22} className="text-white" />
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handlePhotoFileChange}
+                    className="hidden"
+                  />
+                </label>
+                <span className="text-xs text-zinc-400">
+                  Klik foto untuk unggah gambar baru (JPG/PNG/WEBP, maks 5MB)
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">
+                  Nama Panggilan
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">Umur</label>
+                  <input
+                    required
+                    type="number"
+                    min="18"
+                    value={editAge}
+                    onChange={(e) => setEditAge(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1">Kota</label>
+                  <input
+                    required
+                    type="text"
+                    value={editLocation}
+                    onChange={(e) => setEditLocation(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1">Bio</label>
+                <textarea
+                  rows={3}
+                  value={editBio}
+                  onChange={(e) => setEditBio(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500 resize-none"
+                />
+              </div>
+
+              {profileError && (
+                <p className="text-xs text-red-400 bg-red-950/60 border border-red-900 rounded-xl p-3">
+                  {profileError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditProfileOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sm font-medium cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="px-5 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 disabled:opacity-50 text-sm font-semibold flex items-center gap-2 cursor-pointer"
+                >
+                  {isSavingProfile && <Loader2 size={16} className="animate-spin" />}
+                  <span>{isSavingProfile ? "Menyimpan..." : "Simpan Perubahan"}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

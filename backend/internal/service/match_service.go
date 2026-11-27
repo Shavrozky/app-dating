@@ -120,3 +120,13 @@ func (s *MatchService) ProcessSwipe(currentUserID string, req domain.SwipeReques
 func (s *MatchService) GetChatHistory(currentUserID, partnerID string) ([]domain.ChatMessage, error) {
 	return s.repo.GetMessages(currentUserID, partnerID)
 }
+
+func (s *MatchService) UpdateProfile(userID string, req domain.UpdateProfileRequest) (*domain.User, error) {
+	if req.Name == "" {
+		return nil, errors.New("nama tidak boleh kosong")
+	}
+	if req.Age < 18 {
+		return nil, errors.New("umur minimal 18 tahun")
+	}
+	return s.repo.UpdateUserProfile(userID, req)
+}

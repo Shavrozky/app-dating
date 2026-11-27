@@ -149,3 +149,31 @@ func (r *PostgresUserRepository) GetMessages(currentUserID, partnerID string) ([
 	}
 	return messages, nil
 }
+
+func (r *PostgresUserRepository) UpdateUserProfile(userID string, req domain.UpdateProfileRequest) (*domain.User, error) {
+	var u domain.User
+	var err error
+
+	if req.PhotoURL != "" {
+		err = r.db.QueryRow(context.Background(), `
+			UPDATE users
+			SET name = $1, age = $2, bio = $3, location = $4, photos = ARRAY[$5]
+			WHERE id = $6
+			RETURNING id, email, name, age, bio, location, photos
+		`, req.Name, req.Age, req.Bio, req.Location, req.PhotoURL, userID).
+			Scan(&u.ID, &u.Email, &u.Name, &u.Age, &u.Bio, &u.Location, &u.Photos)
+	} else {
+		err = r.db.QueryRow(context.Background(), `
+			UPDATE users
+			SET name = $1, age = $2, bio = $3, location = $4
+			WHERE id = $5
+			RETURNING id, email, name, age, bio, location, photos
+		`, req.Name, req.Age, req.Bio, req.Location, userID).
+			Scan(&u.ID, &u.Email, &u.Name, &u.Age, &u.Bio, &u.Location, &u.Photos)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}

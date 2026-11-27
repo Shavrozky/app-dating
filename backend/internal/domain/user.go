@@ -3,7 +3,7 @@ package domain
 type User struct {
 	ID           string   `json:"id"`
 	Email        string   `json:"email"`
-	PasswordHash string   `json:"-"` // Tanda "-" mencegah hash terkirim di JSON
+	PasswordHash string   `json:"-"`
 	Name         string   `json:"name"`
 	Age          int      `json:"age"`
 	Bio          string   `json:"bio"`
@@ -31,6 +31,14 @@ type AuthResponse struct {
 	User  User   `json:"user"`
 }
 
+type UpdateProfileRequest struct {
+	Name     string `json:"name"`
+	Age      int    `json:"age"`
+	Bio      string `json:"bio"`
+	Location string `json:"location"`
+	PhotoURL string `json:"photo_url"`
+}
+
 type SwipeRequest struct {
 	TargetUserID string `json:"target_user_id"`
 	Action       string `json:"action"`
@@ -52,6 +60,7 @@ type ChatMessage struct {
 type UserRepository interface {
 	CreateUser(user User) error
 	GetUserByEmail(email string) (*User, error)
+	UpdateUserProfile(userID string, req UpdateProfileRequest) (*User, error)
 	GetDiscoverProfiles(currentUserID string) []User
 	GetProfileByID(id string) (*User, bool)
 	RecordLike(fromUserID, toUserID string) error
