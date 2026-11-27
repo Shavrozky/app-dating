@@ -5,6 +5,8 @@ import (
 	"dating-app/backend/internal/domain"
 	"errors"
 	"fmt"
+	"log"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -45,7 +47,11 @@ func (s *MatchService) Register(req domain.RegisterRequest) (domain.AuthResponse
 	}
 
 	if err := s.repo.CreateUser(newUser); err != nil {
-		return domain.AuthResponse{}, errors.New("email sudah terdaftar")
+		log.Println("Error CreateUser:", err)
+		if strings.Contains(err.Error(), "23505") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			return domain.AuthResponse{}, errors.New("email sudah terdaftar")
+		}
+		return domain.AuthResponse{}, fmt.Errorf("gagal membuat akun: %w", err)
 	}
 
 	token, err := auth.GenerateToken(newUser.ID)

@@ -10,12 +10,16 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
-	dsn := "postgres://sparkgo:sparkgopassword@localhost:5432/sparkgo_db?sslmode=disable"
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://sparkgo:sparkgopassword@localhost:5435/sparkgo_db?sslmode=disable"
+	}
 	dbPool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		log.Fatalf("Gagal membuat pool database: %v", err)

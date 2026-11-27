@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS messages (
 
 -- Data profil awal (password default: "password123")
 INSERT INTO users (id, email, password_hash, name, age, bio, location, photos) VALUES
-('usr-1', 'alya@sparkgo.id', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'Alya', 24, 'Suka kopi susu, lari pagi, dan film sci-fi.', 'Jakarta', ARRAY['https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=600']),
-('usr-2', 'nadia@sparkgo.id', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'Nadia', 25, 'Desainer grafis yang hobi hunting kuliner malam.', 'Bandung', ARRAY['https://images.unsplash.com/photo-1517841905240-472988babdf9?w=600']),
-('usr-3', 'clara@sparkgo.id', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'Clara', 23, 'Pecinta kucing, buku misteri, dan matcha latte.', 'Surabaya', ARRAY['https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600'])
+('usr-1', 'alya@sparkgo.id', '$2a$10$IhPNFSxoquGvLvDCZjLrUuMXSnVxhA5DjfMJLrHka9Z11r0D3ybSS', 'Alya', 24, 'Suka kopi susu, lari pagi, dan film sci-fi.', 'Jakarta', ARRAY['https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=600']),
+('usr-2', 'nadia@sparkgo.id', '$2a$10$IhPNFSxoquGvLvDCZjLrUuMXSnVxhA5DjfMJLrHka9Z11r0D3ybSS', 'Nadia', 25, 'Desainer grafis yang hobi hunting kuliner malam.', 'Bandung', ARRAY['https://images.unsplash.com/photo-1517841905240-472988babdf9?w=600']),
+('usr-3', 'clara@sparkgo.id', '$2a$10$IhPNFSxoquGvLvDCZjLrUuMXSnVxhA5DjfMJLrHka9Z11r0D3ybSS', 'Clara', 23, 'Pecinta kucing, buku misteri, dan matcha latte.', 'Surabaya', ARRAY['https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600'])
 ON CONFLICT (id) DO NOTHING;
