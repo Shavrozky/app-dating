@@ -2,23 +2,28 @@ package domain
 
 type User struct {
 	ID           string   `json:"id"`
+	Email        string   `json:"email"`
+	PasswordHash string   `json:"-"` // Tanda "-" mencegah hash terkirim di JSON
 	Name         string   `json:"name"`
-	Email        string   `json:"email,omitempty"`
-	PasswordHash string   `json:"-"`
 	Age          int      `json:"age"`
 	Bio          string   `json:"bio"`
 	Location     string   `json:"location"`
 	Photos       []string `json:"photos"`
 }
 
-type AuthRequest struct {
-	Name     string   `json:"name,omitempty"`
-	Email    string   `json:"email"`
-	Password string   `json:"password"`
-	Age      int      `json:"age,omitempty"`
-	Bio      string   `json:"bio,omitempty"`
-	Location string   `json:"location,omitempty"`
-	Photos   []string `json:"photos,omitempty"`
+type RegisterRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Name     string `json:"name"`
+	Age      int    `json:"age"`
+	Bio      string `json:"bio"`
+	Location string `json:"location"`
+	PhotoURL string `json:"photo_url"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 type AuthResponse struct {
@@ -28,7 +33,7 @@ type AuthResponse struct {
 
 type SwipeRequest struct {
 	TargetUserID string `json:"target_user_id"`
-	Action       string `json:"action"` // "like" atau "pass"
+	Action       string `json:"action"`
 }
 
 type SwipeResponse struct {
@@ -47,11 +52,11 @@ type ChatMessage struct {
 type UserRepository interface {
 	CreateUser(user User) error
 	GetUserByEmail(email string) (*User, error)
-	GetAllProfiles(currentUserID string) []User
+	GetDiscoverProfiles(currentUserID string) []User
 	GetProfileByID(id string) (*User, bool)
-	SaveLike(fromUserID, toUserID string) error
-	HasLiked(fromUserID, toUserID string) bool
-	SaveMatch(userID, matchedUserID string) error
+	RecordLike(fromUserID, toUserID string) error
+	HasLikedBack(targetUserID, currentUserID string) bool
+	SaveMutualMatch(userA, userB string)
 	GetMatches(currentUserID string) []User
 	SaveMessage(msg ChatMessage) error
 	GetMessages(currentUserID, partnerID string) ([]ChatMessage, error)

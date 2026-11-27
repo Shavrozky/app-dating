@@ -5,7 +5,6 @@ import (
 	"dating-app/backend/internal/domain"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -19,63 +18,46 @@ func NewMatchService(repo domain.UserRepository) *MatchService {
 	return &MatchService{repo: repo}
 }
 
-func (s *MatchService) Register(req domain.AuthRequest) (domain.AuthResponse, error) {
-	email := strings.TrimSpace(strings.ToLower(req.Email))
-	if email == "" || req.Password == "" || strings.TrimSpace(req.Name) == "" {
-		return domain.AuthResponse{}, errors.New("nama, email, dan password wajib diisi")
+func (s *MatchService) Register(req domain.RegisterRequest) (domain.AuthResponse, error) {
+	if req.Email == "" || req.Password == "" || req.Name == "" {
+		return domain.AuthResponse{}, errors.New("email, password, dan nama wajib diisi")
 	}
 
-	if _, err := s.repo.GetUserByEmail(email); err == nil {
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return domain.AuthResponse{}, errors.New("gagal mengenkripsi password")
+	}
+
+	photo := req.PhotoURL
+	if photo == "" {
+		photo = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=600"
+	}
+
+	newUser := domain.User{
+		ID:           fmt.Sprintf("usr-%d", time.Now().UnixNano()),
+		Email:        req.Email,
+		PasswordHash: string(hash),
+		Name:         req.Name,
+		Age:          req.Age,
+		Bio:          req.Bio,
+		Location:     req.Location,
+		Photos:       []string{photo},
+	}
+
+	if err := s.repo.CreateUser(newUser); err != nil {
 		return domain.AuthResponse{}, errors.New("email sudah terdaftar")
 	}
 
-	hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	token, err := auth.GenerateToken(newUser.ID)
 	if err != nil {
-		return domain.AuthResponse{}, errors.New("gagal memproses password")
-	}
-
-	age := req.Age
-	if age <= 0 {
-		age = 22
-	}
-	photos := req.Photos
-	if len(photos) == 0 {
-		photos = []string{"https://placehold.co/600x800?text=" + strings.ReplaceAll(strings.TrimSpace(req.Name), " ", "+")}
-	}
-
-	user := domain.User{
-		ID:           fmt.Sprintf("usr-%d", time.Now().UnixNano()),
-		Name:         strings.TrimSpace(req.Name),
-		Email:        email,
-		PasswordHash: string(hashed),
-		Age:          age,
-		Bio:          req.Bio,
-		Location:     req.Location,
-		Photos:       photos,
-	}
-
-	if err := s.repo.CreateUser(user); err != nil {
 		return domain.AuthResponse{}, err
 	}
 
-	token, err := auth.GenerateToken(user.ID)
-	if err != nil {
-		return domain.AuthResponse{}, errors.New("gagal membuat token")
-	}
-
-	return domain.AuthResponse{
-		Token: token,
-		User:  user,
-	}, nil
+	return domain.AuthResponse{Token: token, User: newUser}, nil
 }
 
-func (s *MatchService) Login(req domain.AuthRequest) (domain.AuthResponse, error) {
-	email := strings.TrimSpace(strings.ToLower(req.Email))
-	if email == "" || req.Password == "" {
-		return domain.AuthResponse{}, errors.New("email dan password wajib diisi")
-	}
-
-	user, err := s.repo.GetUserByEmail(email)
+func (s *MatchService) Login(req domain.LoginRequest) (domain.AuthResponse, error) {
+	user, err := s.repo.GetUserByEmail(req.Email)
 	if err != nil {
 		return domain.AuthResponse{}, errors.New("email atau password salah")
 	}
@@ -86,17 +68,14 @@ func (s *MatchService) Login(req domain.AuthRequest) (domain.AuthResponse, error
 
 	token, err := auth.GenerateToken(user.ID)
 	if err != nil {
-		return domain.AuthResponse{}, errors.New("gagal membuat token")
+		return domain.AuthResponse{}, err
 	}
 
-	return domain.AuthResponse{
-		Token: token,
-		User:  *user,
-	}, nil
+	return domain.AuthResponse{Token: token, User: *user}, nil
 }
 
 func (s *MatchService) ListProfiles(currentUserID string) []domain.User {
-	return s.repo.GetAllProfiles(currentUserID)
+	return s.repo.GetDiscoverProfiles(currentUserID)
 }
 
 func (s *MatchService) ListMatches(currentUserID string) []domain.User {
@@ -105,11 +84,7 @@ func (s *MatchService) ListMatches(currentUserID string) []domain.User {
 
 func (s *MatchService) ProcessSwipe(currentUserID string, req domain.SwipeRequest) (domain.SwipeResponse, error) {
 	if req.Action != "like" && req.Action != "pass" {
-		return domain.SwipeResponse{}, errors.New("action harus bernilai 'like' atau 'pass'")
-	}
-
-	if req.TargetUserID == currentUserID {
-		return domain.SwipeResponse{}, errors.New("tidak dapat melakukan swipe ke diri sendiri")
+		return domain.SwipeResponse{}, errors.New("action harus 'like' atau 'pass'")
 	}
 
 	targetUser, exists := s.repo.GetProfileByID(req.TargetUserID)
@@ -118,14 +93,10 @@ func (s *MatchService) ProcessSwipe(currentUserID string, req domain.SwipeReques
 	}
 
 	if req.Action == "like" {
-		if err := s.repo.SaveLike(currentUserID, req.TargetUserID); err != nil {
-			return domain.SwipeResponse{}, errors.New("gagal menyimpan like")
-		}
+		_ = s.repo.RecordLike(currentUserID, req.TargetUserID)
 
-		if s.repo.HasLiked(req.TargetUserID, currentUserID) {
-			if err := s.repo.SaveMatch(currentUserID, req.TargetUserID); err != nil {
-				return domain.SwipeResponse{}, errors.New("gagal menyimpan match")
-			}
+		if s.repo.HasLikedBack(req.TargetUserID, currentUserID) {
+			s.repo.SaveMutualMatch(currentUserID, req.TargetUserID)
 			return domain.SwipeResponse{
 				Matched:     true,
 				MatchedUser: targetUser,

@@ -9,11 +9,10 @@ import (
 
 type contextKey string
 
-const UserIDKey contextKey = "user_id"
+const UserIDKey contextKey = "userID"
 
-// AuthMiddleware memverifikasi Bearer JWT token sebelum meneruskan request ke handler.
-func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func CORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
@@ -22,29 +21,26 @@ func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
 
+func RequireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-			http.Error(w, "Token autentikasi diperlukan", http.StatusUnauthorized)
+		if !strings.HasPrefix(authHeader, "Bearer ") {
+			http.Error(w, "Header Authorization tidak ditemukan", http.StatusUnauthorized)
 			return
 		}
 
 		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
-		userID, err := auth.ValidateToken(strings.TrimSpace(tokenStr))
+		userID, err := auth.ParseToken(tokenStr)
 		if err != nil {
-			http.Error(w, "Token tidak valid atau kadaluarsa", http.StatusUnauthorized)
+			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
 
 		ctx := context.WithValue(r.Context(), UserIDKey, userID)
-		next(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	}
-}
-
-// GetUserID mengambil userID yang sudah diautentikasi dari request context.
-func GetUserID(r *http.Request) string {
-	if userID, ok := r.Context().Value(UserIDKey).(string); ok {
-		return userID
-	}
-	return ""
 }

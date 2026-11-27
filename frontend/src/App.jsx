@@ -1,22 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Card,
-  CardFooter,
-  Image,
-  Button,
-  Chip,
-  Modal,
-  ModalContent,
-  ModalHeader,
-  ModalBody,
-  ModalFooter,
-  Avatar,
-  Tabs,
-  Tab,
-  Input,
-  ScrollShadow,
-} from "@heroui/react";
-import {
   Heart,
   X,
   MapPin,
@@ -24,30 +7,110 @@ import {
   Send,
   ArrowLeft,
   Flame,
+  LogOut,
 } from "lucide-react";
 
 const API_BASE = "http://localhost:8081/api";
-const WS_URL = "ws://localhost:8081/ws?user_id=me";
 
 export default function App() {
+  // State Autentikasi
+  const [token, setToken] = useState(() => localStorage.getItem("sparkgo_token") || "");
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem("sparkgo_user");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // State Form Login / Register
+  const [authMode, setAuthMode] = useState("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [age, setAge] = useState("24");
+  const [location, setLocation] = useState("Jakarta");
+  const [bio, setBio] = useState("");
+  const [photoUrl, setPhotoUrl] = useState("");
+  const [authError, setAuthError] = useState("");
+
+  // State Aplikasi Utama
   const [activeTab, setActiveTab] = useState("discover");
   const [profiles, setProfiles] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-
-  // State untuk daftar matches & modal match
   const [matches, setMatches] = useState([]);
   const [matchedUser, setMatchedUser] = useState(null);
 
-  // State untuk ruang obrolan & WebSocket
+  // State Chat & WebSocket
   const [selectedChatUser, setSelectedChatUser] = useState(null);
   const [messagesByUser, setMessagesByUser] = useState({});
   const [messageInput, setMessageInput] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
   const wsRef = useRef(null);
 
-  const fetchProfiles = async () => {
+  const authHeaders = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem("sparkgo_token");
+    localStorage.removeItem("sparkgo_user");
+    setToken("");
+    setCurrentUser(null);
+    setProfiles([]);
+    setMatches([]);
+    setSelectedChatUser(null);
+  };
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError("");
+
+    const endpoint = authMode === "login" ? "/login" : "/register";
+    const payload =
+      authMode === "login"
+        ? { email, password }
+        : {
+            email,
+            password,
+            name,
+            age: Number(age) || 22,
+            location: location || "Indonesia",
+            bio: bio || "Halo! Salam kenal di SparkGo.",
+            photos: photoUrl.trim() ? [photoUrl.trim()] : [],
+          };
+
     try {
-      const res = await fetch(`${API_BASE}/profiles`);
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const msg = await res.text();
+        setAuthError(msg || "Autentikasi gagal");
+        return;
+      }
+
+      const data = await res.json();
+      localStorage.setItem("sparkgo_token", data.token);
+      localStorage.setItem("sparkgo_user", JSON.stringify(data.user));
+      setToken(data.token);
+      setCurrentUser(data.user);
+      setCurrentIndex(0);
+    } catch {
+      setAuthError("Tidak dapat terhubung ke server backend");
+    }
+  };
+
+  const fetchProfiles = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/profiles`, { headers: authHeaders });
+      if (res.status === 401) return handleLogout();
       const data = await res.json();
       setProfiles(data || []);
     } catch (err) {
@@ -56,21 +119,24 @@ export default function App() {
   };
 
   const fetchMatches = async () => {
+    if (!token) return;
     try {
-      const res = await fetch(`${API_BASE}/matches`);
+      const res = await fetch(`${API_BASE}/matches`, { headers: authHeaders });
+      if (res.status === 401) return handleLogout();
       const data = await res.json();
       setMatches(data || []);
     } catch (err) {
-      console.error("Gagal mengambil daftar matches:", err);
+      console.error("Gagal mengambil matches:", err);
     }
   };
 
-  // Inisialisasi data awal & koneksi WebSocket
   useEffect(() => {
+    if (!token || !currentUser) return;
+
     fetchProfiles();
     fetchMatches();
 
-    const ws = new WebSocket(WS_URL);
+    const ws = new WebSocket(`ws://localhost:8081/ws?token=${token}`);
     wsRef.current = ws;
 
     ws.onopen = () => setWsConnected(true);
@@ -98,21 +164,20 @@ export default function App() {
       }
     };
 
-    return () => {
-      ws.close();
-    };
-  }, []);
+    return () => ws.close();
+  }, [token]);
 
-  // Muat riwayat chat dari PostgreSQL saat membuka ruang obrolan
   useEffect(() => {
-    if (!selectedChatUser) return;
+    if (!selectedChatUser || !token || !currentUser) return;
 
-    fetch(`${API_BASE}/messages?partner_id=${selectedChatUser.id}`)
+    fetch(`${API_BASE}/messages?partner_id=${selectedChatUser.id}`, {
+      headers: authHeaders,
+    })
       .then((res) => res.json())
       .then((data) => {
         const formatted = (data || []).map((m, idx) => ({
           id: `db-${idx}-${m.time}`,
-          sender: m.sender_id === "me" ? "me" : "them",
+          sender: m.sender_id === currentUser.id ? "me" : "them",
           text: m.text,
           time: m.time,
         }));
@@ -121,9 +186,164 @@ export default function App() {
           [selectedChatUser.id]: formatted,
         }));
       })
-      .catch((err) => console.error("Gagal memuat riwayat pesan:", err));
+      .catch((err) => console.error("Gagal memuat riwayat chat:", err));
   }, [selectedChatUser]);
 
+  // TAMPILAN HALAMAN LOGIN / REGISTER JIKA BELUM PUNYA TOKEN
+  if (!token || !currentUser) {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl text-white p-6 shadow-2xl flex flex-col gap-5">
+          <div className="flex flex-col items-center text-center pt-1">
+            <div className="flex items-center gap-2 text-2xl font-bold">
+              <Flame className="text-pink-500" fill="currentColor" size={28} />
+              <span>SparkGo</span>
+            </div>
+            <p className="text-zinc-400 text-sm mt-1">
+              Masuk atau buat akun baru untuk mulai terhubung
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 p-1 rounded-xl border border-zinc-800 bg-zinc-950">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("login");
+                setAuthError("");
+              }}
+              className={`py-2 text-sm font-medium rounded-lg transition-colors ${
+                authMode === "login"
+                  ? "bg-pink-600 text-white"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Masuk (Login)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode("register");
+                setAuthError("");
+              }}
+              className={`py-2 text-sm font-medium rounded-lg transition-colors ${
+                authMode === "register"
+                  ? "bg-pink-600 text-white"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Daftar Akun
+            </button>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="flex flex-col gap-3">
+            {authMode === "register" && (
+              <>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-zinc-400">Nama Panggilan *</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="Contoh: Rizky"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+                <div className="flex gap-3">
+                  <div className="flex-1 flex flex-col gap-1">
+                    <label className="text-xs text-zinc-400">Umur *</label>
+                    <input
+                      required
+                      type="number"
+                      value={age}
+                      onChange={(e) => setAge(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
+                    />
+                  </div>
+                  <div className="flex-1 flex flex-col gap-1">
+                    <label className="text-xs text-zinc-400">Kota *</label>
+                    <input
+                      required
+                      type="text"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-zinc-400">Bio Singkat</label>
+                  <input
+                    type="text"
+                    placeholder="Ceritakan sedikit tentang hobimu..."
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-zinc-400">URL Foto Profil (Opsional)</label>
+                  <input
+                    type="text"
+                    placeholder="https://..."
+                    value={photoUrl}
+                    onChange={(e) => setPhotoUrl(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-zinc-400">Email *</label>
+              <input
+                required
+                type="email"
+                placeholder="nama@email.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-zinc-400">Password *</label>
+              <input
+                required
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-800 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+              />
+            </div>
+
+            {authError && (
+              <p className="text-xs text-red-400 bg-red-950/50 border border-red-900 rounded-lg p-2.5">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-pink-600 hover:bg-pink-500 transition-colors font-semibold text-sm text-white mt-2 cursor-pointer"
+            >
+              {authMode === "login" ? "Masuk Sekarang" : "Buat Akun"}
+            </button>
+          </form>
+
+          {authMode === "login" && (
+            <p className="text-xs text-zinc-500 text-center">
+              Akun demo tersedia: <span className="text-zinc-300">alya@sparkgo.id</span> /{" "}
+              <span className="text-zinc-300">password123</span>
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // TAMPILAN APLIKASI UTAMA SETELAH LOGIN
   const currentProfile = profiles[currentIndex];
 
   const handleSwipe = async (action) => {
@@ -132,7 +352,7 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/swipe`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders,
         body: JSON.stringify({
           target_user_id: currentProfile.id,
           action,
@@ -140,7 +360,6 @@ export default function App() {
       });
 
       const data = await res.json();
-
       if (data.matched && data.matched_user) {
         setMatchedUser(data.matched_user);
         fetchMatches();
@@ -169,28 +388,16 @@ export default function App() {
       minute: "2-digit",
     });
 
-    // 1. Tampilkan pesan langsung di layar pengirim
     setMessagesByUser((prev) => ({
       ...prev,
       [userId]: [
         ...(prev[userId] || []),
-        {
-          id: Date.now(),
-          sender: "me",
-          text,
-          time: nowTime,
-        },
+        { id: Date.now(), sender: "me", text, time: nowTime },
       ],
     }));
 
-    // 2. Kirim ke server Go lewat WebSocket
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          receiver_id: userId,
-          text,
-        })
-      );
+      wsRef.current.send(JSON.stringify({ receiver_id: userId, text }));
     }
 
     setMessageInput("");
@@ -202,158 +409,168 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white flex flex-col items-center p-4">
-      {/* Header & Navigasi Tabs */}
       <header className="w-full max-w-md flex flex-col items-center gap-4 mb-6 pt-2">
-        <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Flame className="text-pink-500" fill="currentColor" size={24} />
-            SparkGo
-          </h1>
-          <span
-            title={wsConnected ? "WebSocket Terhubung" : "WebSocket Terputus"}
-            className={`w-2.5 h-2.5 rounded-full ${
-              wsConnected ? "bg-emerald-500" : "bg-red-500"
-            }`}
-          />
+        <div className="w-full flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <img
+              src={currentUser.photos?.[0] || "https://placehold.co/100x100?text=U"}
+              alt={currentUser.name}
+              className="w-8 h-8 rounded-full object-cover border border-zinc-700"
+            />
+            <span className="text-sm font-medium text-zinc-300">
+              {currentUser.name}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-bold tracking-tight flex items-center gap-1.5">
+              <Flame className="text-pink-500" fill="currentColor" size={22} />
+              SparkGo
+            </h1>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                wsConnected ? "bg-emerald-500" : "bg-red-500"
+              }`}
+              title={wsConnected ? "WebSocket Terhubung" : "WebSocket Terputus"}
+            />
+          </div>
+
+          <button
+            type="button"
+            title="Keluar (Logout)"
+            onClick={handleLogout}
+            className="p-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 transition-colors cursor-pointer"
+          >
+            <LogOut size={16} />
+          </button>
         </div>
 
-        <Tabs
-          aria-label="Navigasi SparkGo"
-          selectedKey={activeTab}
-          onSelectionChange={(key) => {
-            setActiveTab(String(key));
-            if (key === "matches") {
+        <div className="flex p-1 rounded-full border border-zinc-800 bg-zinc-900/80">
+          <button
+            type="button"
+            onClick={() => setActiveTab("discover")}
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === "discover"
+                ? "bg-pink-600 text-white"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <Flame size={16} />
+            <span>Discover</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("matches");
               fetchMatches();
-            }
-          }}
-          color="danger"
-          variant="bordered"
-          radius="full"
-          classNames={{
-            tabList: "border-zinc-800 bg-zinc-900/80",
-            tabContent: "group-data-[selected=true]:text-white font-medium",
-          }}
-        >
-          <Tab
-            key="discover"
-            title={
-              <div className="flex items-center gap-2 px-2">
-                <Flame size={16} />
-                <span>Discover</span>
-              </div>
-            }
-          />
-          <Tab
-            key="matches"
-            title={
-              <div className="flex items-center gap-2 px-2">
-                <MessageCircle size={16} />
-                <span>Matches</span>
-                {matches.length > 0 && (
-                  <Chip size="sm" color="danger" variant="flat" className="h-5 text-xs">
-                    {matches.length}
-                  </Chip>
-                )}
-              </div>
-            }
-          />
-        </Tabs>
+            }}
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium transition-colors cursor-pointer ${
+              activeTab === "matches"
+                ? "bg-pink-600 text-white"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <MessageCircle size={16} />
+            <span>Matches</span>
+            {matches.length > 0 && (
+              <span className="px-1.5 py-0.5 text-xs rounded-full bg-pink-500/20 text-pink-300">
+                {matches.length}
+              </span>
+            )}
+          </button>
+        </div>
       </header>
 
-      {/* Konten Utama */}
       <main className="w-full max-w-md flex-1 flex flex-col items-center justify-center">
         {activeTab === "discover" ? (
           currentProfile ? (
             <div className="w-full max-w-sm flex flex-col items-center gap-6">
-              <Card isFooterBlurred className="w-full h-[460px] border-none shadow-2xl">
-                <Image
-                  removeWrapper
+              <div className="relative w-full h-[460px] rounded-2xl overflow-hidden shadow-2xl bg-zinc-900">
+                <img
                   alt={currentProfile.name}
-                  className="z-0 w-full h-full object-cover"
-                  src={currentProfile.photos[0]}
+                  className="w-full h-full object-cover"
+                  src={
+                    currentProfile.photos?.[0] ||
+                    "https://placehold.co/600x800?text=No+Photo"
+                  }
                 />
-                <CardFooter className="absolute bg-black/55 bottom-0 z-10 border-t-1 border-white/20 flex-col items-start gap-1 p-4">
+                <div className="absolute inset-x-0 bottom-0 bg-black/60 backdrop-blur-md border-t border-white/20 flex flex-col items-start gap-1 p-4">
                   <div className="flex items-center justify-between w-full">
                     <h2 className="text-2xl font-bold text-white">
                       {currentProfile.name}, {currentProfile.age}
                     </h2>
-                    <Chip
-                      size="sm"
-                      variant="flat"
-                      className="bg-white/20 text-white"
-                      startContent={<MapPin size={14} />}
-                    >
-                      {currentProfile.location}
-                    </Chip>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/20 text-white text-xs font-medium">
+                      <MapPin size={14} />
+                      {currentProfile.location || "Unknown"}
+                    </span>
                   </div>
                   <p className="text-sm text-zinc-200 line-clamp-2">
                     {currentProfile.bio}
                   </p>
-                </CardFooter>
-              </Card>
+                </div>
+              </div>
 
               <div className="flex items-center gap-6">
-                <Button
-                  isIconOnly
-                  size="lg"
-                  radius="full"
-                  variant="flat"
-                  color="danger"
-                  onPress={() => handleSwipe("pass")}
+                <button
+                  type="button"
+                  onClick={() => handleSwipe("pass")}
+                  className="w-14 h-14 rounded-full bg-red-500/20 hover:bg-red-500/30 text-red-400 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X size={28} />
-                </Button>
-                <Button
-                  isIconOnly
-                  size="lg"
-                  radius="full"
-                  color="success"
-                  onPress={() => handleSwipe("like")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwipe("like")}
+                  className="w-14 h-14 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Heart size={28} fill="currentColor" />
-                </Button>
+                </button>
               </div>
             </div>
           ) : (
             <div className="text-center text-zinc-400">
               <p className="mb-4">Semua profil sudah dilihat.</p>
-              <Button
-                color="danger"
-                variant="flat"
-                onPress={() => setCurrentIndex(0)}
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentIndex(0);
+                  fetchProfiles();
+                }}
+                className="px-4 py-2 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 text-pink-300 text-sm font-medium transition-colors cursor-pointer"
               >
                 Muat Ulang Profil
-              </Button>
+              </button>
             </div>
           )
         ) : selectedChatUser ? (
           <div className="w-full h-[540px] bg-zinc-900 border border-zinc-800 rounded-2xl flex flex-col overflow-hidden shadow-xl">
             <div className="flex items-center gap-3 p-3.5 border-b border-zinc-800 bg-zinc-900/95">
-              <Button
-                isIconOnly
-                size="sm"
-                variant="light"
-                onPress={() => setSelectedChatUser(null)}
+              <button
+                type="button"
+                onClick={() => setSelectedChatUser(null)}
+                className="p-1.5 rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 <ArrowLeft size={20} className="text-zinc-300" />
-              </Button>
-              <Avatar
-                src={selectedChatUser.photos[0]}
-                size="sm"
-                isBordered
-                color="danger"
+              </button>
+              <img
+                src={
+                  selectedChatUser.photos?.[0] ||
+                  "https://placehold.co/100x100?text=U"
+                }
+                alt={selectedChatUser.name}
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-pink-500"
               />
               <div className="flex flex-col">
                 <span className="font-semibold text-sm leading-tight">
                   {selectedChatUser.name}
                 </span>
                 <span className="text-xs text-emerald-400">
-                  {wsConnected ? "Online" : "Menghubungkan..."}
+                  {wsConnected ? "Terhubung" : "Menghubungkan..."}
                 </span>
               </div>
             </div>
 
-            <ScrollShadow className="flex-1 p-4 flex flex-col gap-3 overflow-y-auto">
+            <div className="flex-1 p-4 flex flex-col gap-3 overflow-y-auto">
               {currentMessages.length === 0 ? (
                 <div className="m-auto text-center text-zinc-500 text-sm px-6">
                   Kamu dan{" "}
@@ -387,32 +604,26 @@ export default function App() {
                   </div>
                 ))
               )}
-            </ScrollShadow>
+            </div>
 
             <form
               onSubmit={handleSendMessage}
               className="p-3 border-t border-zinc-800 bg-zinc-900 flex items-center gap-2"
             >
-              <Input
-                size="sm"
-                radius="full"
+              <input
+                type="text"
                 placeholder={`Kirim pesan ke ${selectedChatUser.name}...`}
                 value={messageInput}
-                onValueChange={setMessageInput}
-                classNames={{
-                  inputWrapper: "bg-zinc-800 border-zinc-700 text-white",
-                }}
+                onChange={(e) => setMessageInput(e.target.value)}
+                className="flex-1 px-4 py-2 rounded-full bg-zinc-800 border border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
               />
-              <Button
-                isIconOnly
+              <button
                 type="submit"
-                size="md"
-                radius="full"
-                color="danger"
-                isDisabled={!messageInput.trim()}
+                disabled={!messageInput.trim()}
+                className="w-10 h-10 rounded-full bg-pink-600 hover:bg-pink-500 disabled:opacity-40 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Send size={18} />
-              </Button>
+              </button>
             </form>
           </div>
         ) : (
@@ -437,13 +648,15 @@ export default function App() {
                       key={user.id}
                       type="button"
                       onClick={() => setSelectedChatUser(user)}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl bg-zinc-800/50 hover:bg-zinc-800 transition-colors text-left"
+                      className="w-full flex items-center gap-3 p-3 rounded-xl bg-zinc-800/50 hover:bg-zinc-800 transition-colors text-left cursor-pointer"
                     >
-                      <Avatar
-                        src={user.photos[0]}
-                        size="lg"
-                        isBordered
-                        color="danger"
+                      <img
+                        src={
+                          user.photos?.[0] ||
+                          "https://placehold.co/100x100?text=U"
+                        }
+                        alt={user.name}
+                        className="w-12 h-12 rounded-full object-cover ring-2 ring-pink-500"
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between">
@@ -469,51 +682,48 @@ export default function App() {
         )}
       </main>
 
-      {/* Modal Popup Ketika Terjadi Match */}
-      <Modal
-        isOpen={Boolean(matchedUser)}
-        onClose={() => setMatchedUser(null)}
-        backdrop="blur"
-        classNames={{
-          base: "bg-zinc-900 border border-zinc-800 text-white",
-        }}
-      >
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader className="flex flex-col items-center text-center pt-6">
-                <span className="text-pink-500 text-sm font-semibold uppercase tracking-widest">
-                  It&apos;s a Match!
-                </span>
-                <h3 className="text-2xl font-bold mt-1">
-                  Kamu &amp; {matchedUser?.name} saling suka
-                </h3>
-              </ModalHeader>
-              <ModalBody className="flex flex-col items-center py-4">
-                <Avatar
-                  src={matchedUser?.photos[0]}
-                  className="w-28 h-28 text-large border-4 border-pink-500"
-                />
-                <p className="text-zinc-400 text-sm text-center mt-2">
-                  Mulai percakapan sekarang sebelum dia keburu offline.
-                </p>
-              </ModalBody>
-              <ModalFooter className="justify-center pb-6">
-                <Button variant="flat" onPress={onClose}>
-                  Lanjut Swipe
-                </Button>
-                <Button
-                  color="danger"
-                  startContent={<MessageCircle size={18} />}
-                  onPress={() => openChatWith(matchedUser)}
-                >
-                  Kirim Pesan
-                </Button>
-              </ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
+      {matchedUser && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl text-white p-6 shadow-2xl flex flex-col items-center text-center">
+            <span className="text-pink-500 text-sm font-semibold uppercase tracking-widest">
+              It&apos;s a Match!
+            </span>
+            <h3 className="text-2xl font-bold mt-1">
+              Kamu &amp; {matchedUser.name} saling suka
+            </h3>
+
+            <img
+              src={
+                matchedUser.photos?.[0] ||
+                "https://placehold.co/200x200?text=U"
+              }
+              alt={matchedUser.name}
+              className="w-28 h-28 rounded-full object-cover border-4 border-pink-500 my-5"
+            />
+            <p className="text-zinc-400 text-sm mb-6">
+              Mulai percakapan sekarang sebelum dia keburu offline.
+            </p>
+
+            <div className="flex items-center gap-3 w-full justify-center">
+              <button
+                type="button"
+                onClick={() => setMatchedUser(null)}
+                className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-sm font-medium transition-colors cursor-pointer"
+              >
+                Lanjut Swipe
+              </button>
+              <button
+                type="button"
+                onClick={() => openChatWith(matchedUser)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-sm font-medium transition-colors cursor-pointer"
+              >
+                <MessageCircle size={18} />
+                Kirim Pesan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
