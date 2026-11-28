@@ -57,15 +57,7 @@ func (m *mockUserRepo) UpdateUserProfile(userID string, req domain.UpdateProfile
 	return &u, nil
 }
 
-func (m *mockUserRepo) GetDiscoverProfiles(currentUserID string) []domain.User {
-	var res []domain.User
-	for _, u := range m.users {
-		if u.ID != currentUserID {
-			res = append(res, u)
-		}
-	}
-	return res
-}
+func (m *mockUserRepo) GetDiscoverProfiles(currentUserID, city string, maxAge int) []domain.User
 
 func (m *mockUserRepo) GetProfileByID(id string) (*domain.User, bool) {
 	u, ok := m.users[id]

@@ -51,19 +51,23 @@ type SwipeResponse struct {
 }
 
 type ChatMessage struct {
+	Type       string `json:"type"` // "chat" atau "typing"
 	SenderID   string `json:"sender_id"`
 	ReceiverID string `json:"receiver_id"`
-	Text       string `json:"text"`
-	Time       string `json:"time"`
+	Text       string `json:"text,omitempty"`
+	Time       string `json:"time,omitempty"`
+	IsTyping   bool   `json:"is_typing,omitempty"`
 }
 
 type UserRepository interface {
 	CreateUser(user User) error
 	GetUserByEmail(email string) (*User, error)
 	UpdateUserProfile(userID string, req UpdateProfileRequest) (*User, error)
-	GetDiscoverProfiles(currentUserID string) []User
+	GetDiscoverProfiles(currentUserID, city string, maxAge int) []User
 	GetProfileByID(id string) (*User, bool)
 	RecordLike(fromUserID, toUserID string) error
+	RecordPass(fromUserID, toUserID string) error
+	ResetSwipes(currentUserID string) error
 	HasLikedBack(targetUserID, currentUserID string) bool
 	SaveMutualMatch(userA, userB string)
 	GetMatches(currentUserID string) []User

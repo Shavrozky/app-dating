@@ -53,6 +53,8 @@ func main() {
 	mux.HandleFunc("POST /api/profile/photo", middleware.RequireAuth(userHandler.UploadPhoto))
 	mux.HandleFunc("PUT /api/profile", middleware.RequireAuth(userHandler.UpdateProfile))
 
+	mux.HandleFunc("POST /api/swipes/reset", middleware.RequireAuth(userHandler.ResetSwipes))
+
 	// Static file foto profil
 	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads"))))
 

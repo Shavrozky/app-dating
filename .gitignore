@@ -1,35 +1,18 @@
-# Environment variables
+# Node & Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Go binaries & local uploads
+backend/server
+backend/server.exe
+backend/*.exe
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Environment & IDE
 .env
 .env.*
-!.env.example
-
-# Go build & test artifacts
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.test
-*.out
-coverage.txt
-backend/tmp/
-
-# Node / Frontend
-node_modules/
-dist/
-dist-ssr/
-*.local
-
-# Logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-
-# OS & Editor
-.DS_Store
-Thumbs.db
 .vscode/
 .idea/
-*.swp
-*.swo
+.DS_Store

@@ -100,6 +100,15 @@ func (h *Hub) readPump(c *Client) {
 		}
 
 		msg.SenderID = c.UserID
+
+		// Jika event indikator mengetik, langsung teruskan tanpa simpan ke database
+		if msg.Type == "typing" {
+			h.broadcast <- msg
+			continue
+		}
+
+		// Default: pesan chat biasa
+		msg.Type = "chat"
 		msg.Time = time.Now().Format("15:04")
 
 		_ = h.repo.SaveMessage(msg)

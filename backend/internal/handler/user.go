@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
@@ -57,7 +58,10 @@ func (h *UserHandler) GetProfiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	userID := r.Context().Value(middleware.UserIDKey).(string)
 
-	profiles := h.matchService.ListProfiles(userID)
+	city := r.URL.Query().Get("city")
+	maxAge, _ := strconv.Atoi(r.URL.Query().Get("max_age"))
+
+	profiles := h.matchService.ListProfiles(userID, city, maxAge)
 	json.NewEncoder(w).Encode(profiles)
 }
 
@@ -192,4 +196,15 @@ func (h *UserHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(updatedUser)
+}
+
+func (h *UserHandler) ResetSwipes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	userID := r.Context().Value(middleware.UserIDKey).(string)
+
+	if err := h.matchService.ResetSwipes(userID); err != nil {
+		http.Error(w, "Gagal mereset riwayat swipe", http.StatusInternalServerError)
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]string{"message": "Riwayat pass berhasil direset"})
 }

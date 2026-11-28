@@ -36,29 +36,6 @@ func (r *PostgresUserRepository) GetUserByEmail(email string) (*domain.User, err
 	return &u, nil
 }
 
-func (r *PostgresUserRepository) GetDiscoverProfiles(currentUserID string) []domain.User {
-	rows, err := r.db.Query(context.Background(), `
-		SELECT id, email, name, age, bio, location, photos
-		FROM users
-		WHERE id != $1
-		ORDER BY id ASC
-	`, currentUserID)
-	if err != nil {
-		log.Println("Error GetDiscoverProfiles:", err)
-		return []domain.User{}
-	}
-	defer rows.Close()
-
-	var profiles []domain.User
-	for rows.Next() {
-		var u domain.User
-		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.Age, &u.Bio, &u.Location, &u.Photos); err == nil {
-			profiles = append(profiles, u)
-		}
-	}
-	return profiles
-}
-
 func (r *PostgresUserRepository) GetProfileByID(id string) (*domain.User, bool) {
 	var u domain.User
 	err := r.db.QueryRow(context.Background(), `
@@ -176,4 +153,48 @@ func (r *PostgresUserRepository) UpdateUserProfile(userID string, req domain.Upd
 		return nil, err
 	}
 	return &u, nil
+}
+
+func (r *PostgresUserRepository) GetDiscoverProfiles(currentUserID, city string, maxAge int) []domain.User {
+	rows, err := r.db.Query(context.Background(), `
+		SELECT id, email, name, age, bio, location, photos
+		FROM users
+		WHERE id != $1
+		  AND id NOT IN (SELECT to_user_id FROM likes WHERE from_user_id = $1)
+		  AND id NOT IN (SELECT to_user_id FROM passes WHERE from_user_id = $1)
+		  AND ($2 = '' OR location ILIKE '%' || $2 || '%')
+		  AND ($3 = 0 OR age <= $3)
+		ORDER BY id ASC
+	`, currentUserID, city, maxAge)
+	if err != nil {
+		log.Println("Error GetDiscoverProfiles:", err)
+		return []domain.User{}
+	}
+	defer rows.Close()
+
+	var profiles []domain.User
+	for rows.Next() {
+		var u domain.User
+		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.Age, &u.Bio, &u.Location, &u.Photos); err == nil {
+			profiles = append(profiles, u)
+		}
+	}
+	if profiles == nil {
+		return []domain.User{}
+	}
+	return profiles
+}
+
+func (r *PostgresUserRepository) RecordPass(fromUserID, toUserID string) error {
+	_, err := r.db.Exec(context.Background(), `
+		INSERT INTO passes (from_user_id, to_user_id)
+		VALUES ($1, $2)
+		ON CONFLICT DO NOTHING
+	`, fromUserID, toUserID)
+	return err
+}
+
+func (r *PostgresUserRepository) ResetSwipes(currentUserID string) error {
+	_, err := r.db.Exec(context.Background(), `DELETE FROM passes WHERE from_user_id = $1`, currentUserID)
+	return err
 }

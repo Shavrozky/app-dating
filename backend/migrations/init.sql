@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS passes (
+    from_user_id VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    to_user_id VARCHAR(50) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (from_user_id, to_user_id)
+);
+
 -- Data profil awal (password default: "password123")
 INSERT INTO users (id, email, password_hash, name, age, bio, location, photos) VALUES
 ('usr-1', 'alya@sparkgo.id', '$2a$10$IhPNFSxoquGvLvDCZjLrUuMXSnVxhA5DjfMJLrHka9Z11r0D3ybSS', 'Alya', 24, 'Suka kopi susu, lari pagi, dan film sci-fi.', 'Jakarta', ARRAY['https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=600']),

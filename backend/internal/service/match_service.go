@@ -80,8 +80,8 @@ func (s *MatchService) Login(req domain.LoginRequest) (domain.AuthResponse, erro
 	return domain.AuthResponse{Token: token, User: *user}, nil
 }
 
-func (s *MatchService) ListProfiles(currentUserID string) []domain.User {
-	return s.repo.GetDiscoverProfiles(currentUserID)
+func (s *MatchService) ListProfiles(currentUserID, city string, maxAge int) []domain.User {
+	return s.repo.GetDiscoverProfiles(currentUserID, city, maxAge)
 }
 
 func (s *MatchService) ListMatches(currentUserID string) []domain.User {
@@ -111,10 +111,22 @@ func (s *MatchService) ProcessSwipe(currentUserID string, req domain.SwipeReques
 		}
 	}
 
+	if req.Action == "pass" {
+		_ = s.repo.RecordPass(currentUserID, req.TargetUserID)
+		return domain.SwipeResponse{
+			Matched: false,
+			Message: "Profil dilewati",
+		}, nil
+	}
+
 	return domain.SwipeResponse{
 		Matched: false,
 		Message: "Swipe berhasil dicatat",
 	}, nil
+}
+
+func (s *MatchService) ResetSwipes(currentUserID string) error {
+	return s.repo.ResetSwipes(currentUserID)
 }
 
 func (s *MatchService) GetChatHistory(currentUserID, partnerID string) ([]domain.ChatMessage, error) {

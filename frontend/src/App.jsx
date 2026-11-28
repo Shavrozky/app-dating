@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   motion,
   AnimatePresence,
@@ -27,7 +27,6 @@ const WS_BASE = "ws://localhost:8081/ws";
 const FALLBACK_AVATAR =
   "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=600";
 
-// Komponen Kartu Swipe Interaktif dengan Framer Motion
 function SwipeCard({ profile, isTop, onSwipe, triggerDirection }) {
   const x = useMotionValue(0);
   const rotate = useTransform(x, [-220, 0, 220], [-18, 0, 18]);
@@ -93,7 +92,6 @@ function SwipeCard({ profile, isTop, onSwipe, triggerDirection }) {
         src={profile.photos?.[0] || FALLBACK_AVATAR}
       />
 
-      {/* Stempel LIKE saat digeser ke kanan */}
       {isTop && (
         <motion.div
           style={{ opacity: likeOpacity }}
@@ -103,7 +101,6 @@ function SwipeCard({ profile, isTop, onSwipe, triggerDirection }) {
         </motion.div>
       )}
 
-      {/* Stempel NOPE saat digeser ke kiri */}
       {isTop && (
         <motion.div
           style={{ opacity: nopeOpacity }}
@@ -113,15 +110,12 @@ function SwipeCard({ profile, isTop, onSwipe, triggerDirection }) {
         </motion.div>
       )}
 
-      {/* Gradient & Informasi Profil */}
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent p-6 pt-24 flex flex-col gap-2.5 pointer-events-none">
         <div className="flex items-end justify-between gap-2">
-          <div>
-            <h2 className="text-3xl font-extrabold text-white tracking-tight">
-              {profile.name}{" "}
-              <span className="font-normal text-zinc-300">{profile.age}</span>
-            </h2>
-          </div>
+          <h2 className="text-3xl font-extrabold text-white tracking-tight">
+            {profile.name}{" "}
+            <span className="font-normal text-zinc-300">{profile.age}</span>
+          </h2>
           <span className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-md border border-white/10 text-xs font-medium text-white flex items-center gap-1 shrink-0">
             <MapPin size={13} className="text-pink-400" />
             {profile.location}
@@ -136,7 +130,6 @@ function SwipeCard({ profile, isTop, onSwipe, triggerDirection }) {
 }
 
 export default function App() {
-  // State Autentikasi dengan proteksi try/catch localStorage
   const [token, setToken] = useState(() => {
     try {
       return localStorage.getItem("sparkgo_token") || "";
@@ -172,7 +165,7 @@ export default function App() {
   const [matches, setMatches] = useState([]);
   const [matchedUser, setMatchedUser] = useState(null);
 
-  // State Filter Discover
+  // State Filter Query PostgreSQL
   const [showFilter, setShowFilter] = useState(false);
   const [filterCity, setFilterCity] = useState("");
   const [maxAge, setMaxAge] = useState(40);
@@ -188,32 +181,32 @@ export default function App() {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState("");
 
-  // State Chat & WebSocket
+  // State Chat, WebSocket & Typing Indicator
   const [selectedChatUser, setSelectedChatUser] = useState(null);
   const [messagesByUser, setMessagesByUser] = useState({});
+  const [unreadByUser, setUnreadByUser] = useState({});
+  const [typingByUser, setTypingByUser] = useState({});
   const [messageInput, setMessageInput] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
   const wsRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
   const chatEndRef = useRef(null);
+  const selectedChatUserRef = useRef(null);
+
+  useEffect(() => {
+    selectedChatUserRef.current = selectedChatUser;
+    if (selectedChatUser) {
+      setUnreadByUser((prev) => ({ ...prev, [selectedChatUser.id]: 0 }));
+    }
+  }, [selectedChatUser]);
 
   const authHeaders = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${token}`,
   };
 
-  // Filter daftar profil berdasarkan kota dan batas umur
-  const filteredProfiles = useMemo(() => {
-    return profiles.filter((p) => {
-      const matchCity =
-        !filterCity.trim() ||
-        p.location?.toLowerCase().includes(filterCity.trim().toLowerCase());
-      const matchAge = !p.age || p.age <= maxAge;
-      return matchCity && matchAge;
-    });
-  }, [profiles, filterCity, maxAge]);
-
-  const currentProfile = filteredProfiles[currentIndex];
-  const nextProfile = filteredProfiles[currentIndex + 1];
+  const currentProfile = profiles[currentIndex];
+  const nextProfile = profiles[currentIndex + 1];
 
   const handleLogout = () => {
     try {
@@ -275,13 +268,21 @@ export default function App() {
     }
   };
 
-  const fetchProfiles = async () => {
+  // Fetch profil langsung dengan parameter query SQL (city & max_age)
+  const fetchProfiles = async (cityParam = filterCity, ageParam = maxAge) => {
     if (!token) return;
     try {
-      const res = await fetch(`${API_BASE}/profiles`, { headers: authHeaders });
+      const params = new URLSearchParams();
+      if (cityParam.trim()) params.set("city", cityParam.trim());
+      if (ageParam) params.set("max_age", String(ageParam));
+
+      const res = await fetch(`${API_BASE}/profiles?${params.toString()}`, {
+        headers: authHeaders,
+      });
       if (res.status === 401) return handleLogout();
       const data = await res.json();
       setProfiles(data || []);
+      setCurrentIndex(0);
     } catch (err) {
       console.error("Gagal mengambil profil:", err);
     }
@@ -299,10 +300,18 @@ export default function App() {
     }
   };
 
+  // Debounce pemanggilan query PostgreSQL setiap kali filterCity atau maxAge berubah
+  useEffect(() => {
+    if (!token || !currentUser) return;
+    const timer = setTimeout(() => {
+      fetchProfiles(filterCity, maxAge);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [token, filterCity, maxAge]);
+
   useEffect(() => {
     if (!token || !currentUser) return;
 
-    fetchProfiles();
     fetchMatches();
 
     const ws = new WebSocket(`${WS_BASE}?token=${token}`);
@@ -316,6 +325,22 @@ export default function App() {
         const incoming = JSON.parse(event.data);
         const partnerId = incoming.sender_id;
 
+        if (incoming.type === "typing") {
+          setTypingByUser((prev) => ({
+            ...prev,
+            [partnerId]: Boolean(incoming.is_typing),
+          }));
+          return;
+        }
+
+        // Saat pesan masuk, matikan status mengetik dan tambahkan ke daftar pesan
+        setTypingByUser((prev) => ({ ...prev, [partnerId]: false }));
+        if (selectedChatUserRef.current?.id !== partnerId) {
+          setUnreadByUser((prev) => ({
+            ...prev,
+            [partnerId]: (prev[partnerId] || 0) + 1,
+          }));
+        }
         setMessagesByUser((prev) => ({
           ...prev,
           [partnerId]: [
@@ -358,14 +383,46 @@ export default function App() {
       .catch((err) => console.error("Gagal memuat riwayat chat:", err));
   }, [selectedChatUser]);
 
-  // Auto-scroll chat ke pesan paling bawah
   const currentMessages = selectedChatUser
     ? messagesByUser[selectedChatUser.id] || []
     : [];
+  const isPartnerTyping = selectedChatUser
+    ? Boolean(typingByUser[selectedChatUser.id])
+    : false;
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [currentMessages.length]);
+  }, [currentMessages.length, isPartnerTyping]);
+
+  // Kirim sinyal typing ke WebSocket saat input diketik
+  const handleMessageInputChange = (val) => {
+    setMessageInput(val);
+    if (!selectedChatUser || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    const receiverId = selectedChatUser.id;
+    wsRef.current.send(
+      JSON.stringify({
+        type: "typing",
+        receiver_id: receiverId,
+        is_typing: val.trim().length > 0,
+      })
+    );
+
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: "typing",
+            receiver_id: receiverId,
+            is_typing: false,
+          })
+        );
+      }
+    }, 1500);
+  };
 
   const handleSwipe = async (action) => {
     if (!currentProfile || swipeDir) return;
@@ -398,7 +455,6 @@ export default function App() {
     }, 220);
   };
 
-  // Dukungan Keyboard Arrow Left / Right untuk Swipe cepat
   useEffect(() => {
     if (!token || selectedChatUser || isEditProfileOpen || matchedUser) return;
 
@@ -492,7 +548,6 @@ export default function App() {
   if (!token || !currentUser) {
     return (
       <div className="min-h-screen w-screen bg-zinc-950 text-white flex items-center justify-center p-4 relative overflow-hidden">
-        {/* Ambient Glow Background */}
         <div className="absolute -top-32 -left-32 w-96 h-96 bg-pink-600/20 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-rose-600/15 rounded-full blur-3xl pointer-events-none" />
 
@@ -689,7 +744,13 @@ export default function App() {
     }));
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ receiver_id: userId, text }));
+      wsRef.current.send(
+        JSON.stringify({
+          type: "chat",
+          receiver_id: userId,
+          text,
+        })
+      );
     }
 
     setMessageInput("");
@@ -697,12 +758,10 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-zinc-950 text-white flex relative">
-      {/* Ambient Background Glow */}
       <div className="absolute top-1/4 right-1/4 w-[420px] h-[420px] bg-pink-600/10 rounded-full blur-3xl pointer-events-none" />
 
       {/* SIDEBAR KIRI */}
       <aside className="w-80 lg:w-96 h-full bg-zinc-900/90 backdrop-blur-xl border-r border-white/10 flex flex-col shrink-0 z-10">
-        {/* Header Profil User */}
         <div className="p-4 bg-gradient-to-r from-pink-600/20 via-rose-600/10 to-transparent border-b border-white/10 flex items-center justify-between gap-2">
           <button
             type="button"
@@ -743,7 +802,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* Tombol Navigasi Cepat ke Discover */}
         <div className="p-3 border-b border-white/10">
           <button
             type="button"
@@ -759,11 +817,10 @@ export default function App() {
           </button>
         </div>
 
-        {/* Daftar Matches & Pesan */}
         <div className="flex-1 flex flex-col overflow-hidden p-3">
           <div className="flex items-center justify-between px-2 mb-3">
             <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider">
-              Matches & Pesan
+              Matches &amp; Pesan
             </span>
             {matches.length > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-400 text-xs font-bold">
@@ -786,6 +843,7 @@ export default function App() {
                 const userMsgs = messagesByUser[user.id] || [];
                 const lastMsg = userMsgs[userMsgs.length - 1];
                 const isSelected = selectedChatUser?.id === user.id;
+                const isTyping = Boolean(typingByUser[user.id]);
                 const matchPhoto = user.photos?.[0] || FALLBACK_AVATAR;
 
                 return (
@@ -812,15 +870,27 @@ export default function App() {
                         <span className="font-semibold text-sm text-white truncate">
                           {user.name}, {user.age}
                         </span>
-                        <span className="text-[11px] text-zinc-500">
-                          {user.location}
-                        </span>
+                        {unreadByUser[user.id] > 0 ? (
+                          <span className="px-2 py-0.5 rounded-full bg-pink-600 text-white text-[10px] font-bold">
+                            {unreadByUser[user.id]}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-zinc-500">
+                            {user.location}
+                          </span>
+                        )}
                       </div>
-                      <p className="text-xs text-zinc-400 truncate mt-0.5">
-                        {lastMsg
-                          ? `${lastMsg.sender === "me" ? "Kamu: " : ""}${lastMsg.text}`
-                          : "Sapa sekarang..."}
-                      </p>
+                      {isTyping ? (
+                        <p className="text-xs text-pink-400 font-medium truncate mt-0.5 animate-pulse">
+                          sedang mengetik...
+                        </p>
+                      ) : (
+                        <p className="text-xs text-zinc-400 truncate mt-0.5">
+                          {lastMsg
+                            ? `${lastMsg.sender === "me" ? "Kamu: " : ""}${lastMsg.text}`
+                            : "Sapa sekarang..."}
+                        </p>
+                      )}
                     </div>
                   </motion.button>
                 );
@@ -852,7 +922,7 @@ export default function App() {
                 }`}
               >
                 <SlidersHorizontal size={14} />
-                <span>Filter</span>
+                <span>Filter SQL</span>
               </button>
             )}
 
@@ -878,7 +948,7 @@ export default function App() {
           </div>
         </header>
 
-        {/* Panel Filter Geser (Opsional di mode Discover) */}
+        {/* Panel Filter Query PostgreSQL */}
         <AnimatePresence>
           {!selectedChatUser && showFilter && (
             <motion.div
@@ -894,10 +964,7 @@ export default function App() {
                     type="text"
                     placeholder="Semua kota..."
                     value={filterCity}
-                    onChange={(e) => {
-                      setFilterCity(e.target.value);
-                      setCurrentIndex(0);
-                    }}
+                    onChange={(e) => setFilterCity(e.target.value)}
                     className="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-white focus:outline-none focus:border-pink-500"
                   />
                 </div>
@@ -911,10 +978,7 @@ export default function App() {
                     min="18"
                     max="50"
                     value={maxAge}
-                    onChange={(e) => {
-                      setMaxAge(Number(e.target.value));
-                      setCurrentIndex(0);
-                    }}
+                    onChange={(e) => setMaxAge(Number(e.target.value))}
                     className="accent-pink-500 cursor-pointer"
                   />
                 </div>
@@ -925,7 +989,6 @@ export default function App() {
                     onClick={() => {
                       setFilterCity("");
                       setMaxAge(40);
-                      setCurrentIndex(0);
                     }}
                     className="text-pink-400 hover:underline cursor-pointer"
                   >
@@ -950,16 +1013,22 @@ export default function App() {
                 <h2 className="font-bold text-base leading-tight">
                   {selectedChatUser.name}, {selectedChatUser.age}
                 </h2>
-                <p className="text-xs text-zinc-400 flex items-center gap-1 mt-0.5">
-                  <MapPin size={12} className="text-pink-400" />{" "}
-                  {selectedChatUser.location} •{" "}
-                  <span className="text-zinc-300">{selectedChatUser.bio}</span>
-                </p>
+                {isPartnerTyping ? (
+                  <p className="text-xs text-pink-400 font-medium mt-0.5 animate-pulse">
+                    {selectedChatUser.name} sedang mengetik...
+                  </p>
+                ) : (
+                  <p className="text-xs text-zinc-400 flex items-center gap-1 mt-0.5">
+                    <MapPin size={12} className="text-pink-400" />{" "}
+                    {selectedChatUser.location} •{" "}
+                    <span className="text-zinc-300">{selectedChatUser.bio}</span>
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="flex-1 p-6 flex flex-col gap-3 overflow-y-auto">
-              {currentMessages.length === 0 ? (
+              {currentMessages.length === 0 && !isPartnerTyping ? (
                 <motion.div
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -971,7 +1040,7 @@ export default function App() {
                     className="w-24 h-24 rounded-full object-cover mx-auto mb-3 border-2 border-pink-500 shadow-lg shadow-pink-500/20"
                   />
                   <p className="text-zinc-200 font-semibold">
-                    Kamu & {selectedChatUser.name} sudah saling match!
+                    Kamu &amp; {selectedChatUser.name} sudah saling match!
                   </p>
                   <p className="text-zinc-500 text-sm mt-1">
                     Kirim pesan pertama untuk mencairkan suasana.
@@ -1005,6 +1074,21 @@ export default function App() {
                       </span>
                     </motion.div>
                   ))}
+
+                  {/* Gelembung Animasi Sedang Mengetik */}
+                  {isPartnerTyping && (
+                    <motion.div
+                      key="typing-bubble"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      className="self-start bg-zinc-800/90 border border-white/5 px-4 py-3 rounded-2xl rounded-bl-sm flex items-center gap-1.5"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-pink-400 animate-bounce [animation-delay:-0.3s]" />
+                      <span className="w-2 h-2 rounded-full bg-pink-400 animate-bounce [animation-delay:-0.15s]" />
+                      <span className="w-2 h-2 rounded-full bg-pink-400 animate-bounce" />
+                    </motion.div>
+                  )}
                 </AnimatePresence>
               )}
               <div ref={chatEndRef} />
@@ -1018,7 +1102,7 @@ export default function App() {
                 type="text"
                 placeholder={`Tulis pesan untuk ${selectedChatUser.name}...`}
                 value={messageInput}
-                onChange={(e) => setMessageInput(e.target.value)}
+                onChange={(e) => handleMessageInputChange(e.target.value)}
                 className="flex-1 px-4 py-3 rounded-full bg-zinc-800/90 border border-zinc-700 text-sm text-white focus:outline-none focus:border-pink-500"
               />
               <motion.button
@@ -1037,7 +1121,6 @@ export default function App() {
           <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-y-auto">
             {currentProfile ? (
               <div className="w-full max-w-md flex flex-col items-center gap-6">
-                {/* Area Tumpukan Kartu */}
                 <div className="relative w-full h-[520px]">
                   {nextProfile && (
                     <SwipeCard
@@ -1057,7 +1140,6 @@ export default function App() {
                   </AnimatePresence>
                 </div>
 
-                {/* Tombol Aksi Bawah + Petunjuk Keyboard */}
                 <div className="flex flex-col items-center gap-2.5">
                   <div className="flex items-center gap-8">
                     <motion.button
@@ -1097,18 +1179,24 @@ export default function App() {
                   <Flame size={30} />
                 </div>
                 <h3 className="text-lg font-bold text-white">
-                  Semua profil sudah dilihat
+                  Tidak ada profil tersisa
                 </h3>
                 <p className="text-sm text-zinc-400 mt-1 mb-6">
-                  Cek daftar match di sidebar kiri atau muat ulang kartu profil.
+                  Coba ubah filter kota/umur atau muat ulang daftar profil dari database.
                 </p>
                 <button
                   type="button"
-                  onClick={() => setCurrentIndex(0)}
+                  onClick={async () => {
+                    await fetch(`${API_BASE}/swipes/reset`, {
+                      method: "POST",
+                      headers: authHeaders,
+                    });
+                    fetchProfiles(filterCity, maxAge);
+                  }}
                   className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-pink-600 to-rose-600 hover:from-pink-500 hover:to-rose-500 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-lg shadow-pink-600/20 cursor-pointer"
                 >
                   <RotateCcw size={16} />
-                  <span>Muat Ulang Profil</span>
+                  <span>Reset Profil yang Dilewati</span>
                 </button>
               </motion.div>
             )}
@@ -1134,11 +1222,11 @@ export default function App() {
             >
               <div className="flex items-center gap-1.5 text-pink-400 text-xs font-extrabold uppercase tracking-widest mb-1">
                 <Sparkles size={14} />
-                <span>It's a Match!</span>
+                <span>It&apos;s a Match!</span>
                 <Sparkles size={14} />
               </div>
               <h3 className="text-2xl font-extrabold">
-                Kamu & {matchedUser.name} saling suka
+                Kamu &amp; {matchedUser.name} saling suka
               </h3>
 
               <div className="flex items-center justify-center -space-x-4 my-6">
